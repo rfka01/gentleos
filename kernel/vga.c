@@ -127,15 +127,32 @@ static int krn_vga_mono = -1;   /* -1 = not yet probed, 0 = colour, 1 = mono */
 global int
 krn_vga_is_mono(void)
 {
-    uint8_t far *ver;
+    volatile uint8_t far *ver = MK_FP(0x0000, 0x0FF9);
+    krn_lock_t lock;
+    uint8_t c;
 
     if (krn_vga_mono >= 0) {
         return krn_vga_mono;
     }
 
-    ver = MK_FP(0xF000, 0xEFF9);
+    /*
+     * The version string " M.07.00" / " C.07.00" sits at offset 0FF7h of the
+     * mainboard ROM; the distinguishing byte is 0FF9h. Read it through the
+     * ROM select (port 11h maps the ROM over 0000h-1FFFh, port 10h brings
+     * the RAM back), as the MS-DOS 3.30 port does.
+     *
+     * Not through the ROM mirror at F000:EFF9: on a K235+ with the 8203 DRAM
+     * controller fitted, any bus cycle above 512 KB (BA19 = 1) never gets
+     * XACK/ and the processor waits forever. The ROM window hides the
+     * interrupt vectors, so interrupts stay off meanwhile.
+     */
+    lock = krn_lock();
+    krn_outb(0x00, 0x11);
+    c = *ver;
+    krn_outb(0x00, 0x10);
+    krn_unlock(lock);
 
-    if (*ver == 'M') {
+    if (c == 'M') {
         krn_vga_mono = 1;
     } else {
         krn_vga_mono = 0;   /* 'C' or unknown -> treat as colour */
